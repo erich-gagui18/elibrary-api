@@ -72,3 +72,16 @@ Limits (guest 5, member 10) live in `config/elibrary.php` and are enforced in
 ## Notes
 - Requires Laravel 11+ (the User model's `password` => `hashed` cast hashes passwords on create).
 - Gutendex metadata varies by book; the importer skips entries lacking an EPUB link or cover.
+
+## AI assistant (agent)
+
+`POST /api/agent/chat` (members with a Bearer token or guests with `X-Guest-Token`, 20 requests per minute).
+
+Body: `{ "messages": [{ "role": "user", "content": "Recommend a short adventure book" }] }`
+Response: `{ "reply": "...", "actions": [{ "type": "save_to_library", "book_id": 1, "title": "..." }], "tools": [{ "name": "search_books", "args": {} }] }`
+
+The model is Gemini (free tier) with function calling. Tools run real queries on the books and library tables:
+`search_books`, `get_book_details`, `compare_books`, `list_categories`, `my_library`, `save_to_library`.
+`save_to_library` never writes. It returns a proposed action, and the app's Confirm button calls `POST /api/library`.
+
+Setup: create a key at https://aistudio.google.com/apikey, then in `.env` set `GEMINI_API_KEY=...` (optional `GEMINI_MODEL`, default `gemini-2.5-flash`) and run `php artisan config:clear`. Never commit the key.

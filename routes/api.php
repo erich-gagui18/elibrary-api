@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AgentController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BookController;
 use App\Http\Controllers\DownloadController;
@@ -21,6 +22,9 @@ Route::get('/categories', [BookController::class, 'categories']);
 // Download endpoints accept EITHER a Bearer token (member) OR X-Guest-Token (guest).
 Route::get('/books/{book}/download', [DownloadController::class, 'download']);
 Route::get('/downloads/status', [DownloadController::class, 'status']);
+
+// AI assistant: members or guests (the model's tools query the real library data).
+Route::post('/agent/chat', [AgentController::class, 'chat'])->middleware('throttle:20,1');
 
 // ---- Authenticated members ----
 Route::middleware('auth:sanctum')->group(function () {
