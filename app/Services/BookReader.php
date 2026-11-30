@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Book;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 
@@ -51,10 +52,13 @@ class BookReader
             return $disk->get($path);
         }
 
+        $why = [];
         foreach ($this->sources($book->gutenberg_id) as $url) {
             try {
                 $res = Http::timeout(30)->withHeaders(['User-Agent' => 'ELibraryApp/1.0 (student project)'])->get($url);
-            } catch (\Throwable) {
+            } catch (\Throwable $e) {
+                $why[] = $e->getMessage();
+                Log::warning("Reader: {$url} failed: ".$e->getMessage());
                 continue;
             }
             if ($res->successful() && strlen($res->body()) > 500) {
@@ -62,9 +66,12 @@ class BookReader
                 $disk->put($path, $clean);
                 return $clean;
             }
+            $why[] = "HTTP {$res->status()} from {$url}";
+            Log::warning("Reader: HTTP {$res->status()} from {$url}");
         }
 
-        throw new RuntimeException('The book text is unavailable right now. Project Gutenberg may be busy. Try again later.', 503);
+        $detail = config('app.debug') ? ' (Details: '.mb_substr(implode(' | ', $why), 0, 300).')' : '';
+        throw new RuntimeException('The book text is unavailable right now. Project Gutenberg may be busy. Try again later.'.$detail, 503);
     }
 
     /** Drops the Gutenberg license header/footer and un-wraps hard-wrapped lines. */

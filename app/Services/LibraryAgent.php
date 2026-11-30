@@ -6,6 +6,7 @@ use App\Models\Book;
 use App\Models\LibraryItem;
 use App\Models\User;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 /**
@@ -85,7 +86,8 @@ class LibraryAgent
     private function generate(string $key, array $contents): array
     {
         $model = config('services.gemini.model');
-        $res = Http::withHeaders(['x-goog-api-key' => $key])
+        try {
+            $res = Http::withHeaders(['x-goog-api-key' => $key])
             ->timeout(40)
             ->post("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent", [
                 'systemInstruction' => ['parts' => [['text' => $this->systemPrompt()]]],
@@ -93,15 +95,30 @@ class LibraryAgent
                 'tools'             => [['functionDeclarations' => $this->toolDeclarations()]],
                 'generationConfig'  => ['temperature' => 0.3],
             ]);
+        } catch (\Throwable $e) {
+            Log::error('Gemini request failed: '.$e->getMessage());
+            throw new RuntimeException('Cannot reach Google AI from the server.'.$this->detail($e->getMessage()), 503);
+        }
 
         if ($res->status() === 429 || $res->serverError()) {
             throw new RuntimeException('The assistant is busy right now. Try again in a moment.', 503);
         }
         if ($res->failed()) {
-            throw new RuntimeException('The assistant could not answer. Check the Gemini API key.', 502);
+            $google = $res->json('error.message') ?? $res->body();
+            Log::error("Gemini error {$res->status()}: {$google}");
+
+            $keyProblem = in_array($res->status(), [401, 403], true) || str_contains((string) $google, 'API key');
+            $why = $keyProblem ? 'Check the Gemini API key in .env.' : 'The AI request was rejected.';
+            throw new RuntimeException($why.$this->detail("[{$res->status()}] {$google}"), 502);
         }
 
         return $res->json('candidates.0.content') ?? ['parts' => []];
+    }
+
+    /** Shows Google's own message only while APP_DEBUG is on (local development). */
+    private function detail(string $message): string
+    {
+        return config('app.debug') ? ' (Details: '.mb_substr($message, 0, 300).')' : '';
     }
 
     private function systemPrompt(): string
@@ -156,12 +173,10 @@ TXT;
             [
                 'name' => 'list_categories',
                 'description' => 'List all categories with how many books each has.',
-                'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass()],
             ],
             [
                 'name' => 'my_library',
                 'description' => "List the signed-in user's saved books and which are favorites.",
-                'parameters' => ['type' => 'OBJECT', 'properties' => new \stdClass()],
             ],
             [
                 'name' => 'save_to_library',
