@@ -21,12 +21,12 @@ class AgentTest extends TestCase
         ]);
     }
 
-    private function call(string $name, array $args): array
+    private function toolCall(string $name, array $args): array
     {
         return ['candidates' => [['content' => ['role' => 'model', 'parts' => [['functionCall' => ['name' => $name, 'args' => $args]]]]]]];
     }
 
-    private function text(string $t): array
+    private function textReply(string $t): array
     {
         return ['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => $t]]]]]];
     }
@@ -41,8 +41,8 @@ class AgentTest extends TestCase
     {
         $this->book();
         Http::fake(['generativelanguage.googleapis.com/*' => Http::sequence()
-            ->push($this->call('search_books', ['query' => 'vampire']))
-            ->push($this->text('Try Dracula by Bram Stoker.'))]);
+            ->push($this->toolCall('search_books', ['query' => 'vampire']))
+            ->push($this->textReply('Try Dracula by Bram Stoker.'))]);
 
         $token = $this->postJson('/api/guest/start')->json('token');
         $res = $this->withHeader('X-Guest-Token', $token)
@@ -61,8 +61,8 @@ class AgentTest extends TestCase
         $user = User::factory()->create();
         $book = $this->book();
         Http::fake(['generativelanguage.googleapis.com/*' => Http::sequence()
-            ->push($this->call('save_to_library', ['book_id' => $book->id]))
-            ->push($this->text('Press Confirm to save it.'))]);
+            ->push($this->toolCall('save_to_library', ['book_id' => $book->id]))
+            ->push($this->textReply('Press Confirm to save it.'))]);
 
         $res = $this->actingAs($user, 'sanctum')
             ->postJson('/api/agent/chat', ['messages' => [['role' => 'user', 'content' => 'save Dracula']]]);
@@ -76,8 +76,8 @@ class AgentTest extends TestCase
     {
         $book = $this->book();
         Http::fake(['generativelanguage.googleapis.com/*' => Http::sequence()
-            ->push($this->call('save_to_library', ['book_id' => $book->id]))
-            ->push($this->text('Please log in first.'))]);
+            ->push($this->toolCall('save_to_library', ['book_id' => $book->id]))
+            ->push($this->textReply('Please log in first.'))]);
 
         $token = $this->postJson('/api/guest/start')->json('token');
         $this->withHeader('X-Guest-Token', $token)
