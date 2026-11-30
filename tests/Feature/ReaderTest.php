@@ -5,7 +5,6 @@ namespace Tests\Feature;
 use App\Models\Book;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class ReaderTest extends TestCase
@@ -31,7 +30,6 @@ class ReaderTest extends TestCase
 
     public function test_reads_a_book_in_pages_and_strips_the_license(): void
     {
-        Storage::fake('local');
         Http::fake(['www.gutenberg.org/*' => Http::response($this->sample())]);
         $book = $this->book();
 
@@ -47,7 +45,6 @@ class ReaderTest extends TestCase
 
     public function test_second_read_uses_the_cache_not_gutenberg(): void
     {
-        Storage::fake('local');
         Http::fake(['www.gutenberg.org/*' => Http::response($this->sample())]);
         $book = $this->book();
 
@@ -59,7 +56,6 @@ class ReaderTest extends TestCase
 
     public function test_gutenberg_down_returns_friendly_503(): void
     {
-        Storage::fake('local');
         Http::fake(['www.gutenberg.org/*' => Http::response('maintenance', 503)]);
         $book = $this->book();
 

@@ -23,12 +23,16 @@ class AgentTest extends TestCase
 
     private function toolCall(string $name, array $args): array
     {
-        return ['candidates' => [['content' => ['role' => 'model', 'parts' => [['functionCall' => ['name' => $name, 'args' => $args]]]]]]];
+        return ['id' => 'int_1', 'status' => 'requires_action', 'steps' => [
+            ['type' => 'function_call', 'id' => 'fc_1', 'name' => $name, 'arguments' => $args],
+        ]];
     }
 
     private function textReply(string $t): array
     {
-        return ['candidates' => [['content' => ['role' => 'model', 'parts' => [['text' => $t]]]]]];
+        return ['id' => 'int_2', 'status' => 'completed', 'steps' => [
+            ['type' => 'model_output', 'content' => [['type' => 'text', 'text' => $t]]],
+        ]];
     }
 
     protected function setUp(): void
@@ -40,7 +44,7 @@ class AgentTest extends TestCase
     public function test_guest_chat_runs_a_real_search_tool(): void
     {
         $this->book();
-        Http::fake(['generativelanguage.googleapis.com/*' => Http::sequence()
+        Http::fake(['generativelanguage.googleapis.com/v1beta/interactions' => Http::sequence()
             ->push($this->toolCall('search_books', ['query' => 'vampire']))
             ->push($this->textReply('Try Dracula by Bram Stoker.'))]);
 
@@ -53,14 +57,14 @@ class AgentTest extends TestCase
 
         // The tool result sent back to the model contained the real book.
         Http::assertSent(fn ($r) => str_contains(json_encode($r->data()), 'Dracula')
-            && str_contains(json_encode($r->data()), 'functionResponse'));
+            && str_contains(json_encode($r->data()), 'function_result'));
     }
 
     public function test_member_save_is_only_proposed_never_written(): void
     {
         $user = User::factory()->create();
         $book = $this->book();
-        Http::fake(['generativelanguage.googleapis.com/*' => Http::sequence()
+        Http::fake(['generativelanguage.googleapis.com/v1beta/interactions' => Http::sequence()
             ->push($this->toolCall('save_to_library', ['book_id' => $book->id]))
             ->push($this->textReply('Press Confirm to save it.'))]);
 
@@ -75,7 +79,7 @@ class AgentTest extends TestCase
     public function test_guest_cannot_get_a_save_proposal(): void
     {
         $book = $this->book();
-        Http::fake(['generativelanguage.googleapis.com/*' => Http::sequence()
+        Http::fake(['generativelanguage.googleapis.com/v1beta/interactions' => Http::sequence()
             ->push($this->toolCall('save_to_library', ['book_id' => $book->id]))
             ->push($this->textReply('Please log in first.'))]);
 
@@ -92,7 +96,7 @@ class AgentTest extends TestCase
 
     public function test_busy_model_returns_friendly_503(): void
     {
-        Http::fake(['generativelanguage.googleapis.com/*' => Http::response([], 429)]);
+        Http::fake(['generativelanguage.googleapis.com/v1beta/interactions' => Http::response([], 429)]);
         $token = $this->postJson('/api/guest/start')->json('token');
 
         $this->withHeader('X-Guest-Token', $token)

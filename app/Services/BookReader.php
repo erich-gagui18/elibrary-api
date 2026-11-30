@@ -5,12 +5,12 @@ namespace App\Services;
 use App\Models\Book;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Cache;
 use RuntimeException;
 
 /**
  * Serves a book's text one page at a time so the apps can read it in place.
- * The plain text comes from Project Gutenberg once, is cleaned, and is cached on disk,
+ * The plain text comes from Project Gutenberg once, is cleaned, and is cached,
  * so later reads work even if Gutenberg is slow or down.
  */
 class BookReader
@@ -56,10 +56,10 @@ class BookReader
             throw new RuntimeException('This book has no readable text.', 404);
         }
 
-        $path = "gutenberg/{$book->gutenberg_id}.txt";
-        $disk = Storage::disk('local');
-        if ($disk->exists($path)) {
-            return $disk->get($path);
+        // Cached in the cache store (the database table on a server whose disk is not durable).
+        $cacheKey = "gutenberg:text:{$book->gutenberg_id}";
+        if (($cached = Cache::get($cacheKey)) !== null) {
+            return $cached;
         }
 
         $why = [];
@@ -73,7 +73,7 @@ class BookReader
             }
             if ($res->successful() && strlen($res->body()) > 500) {
                 $clean = $this->clean($res->body());
-                $disk->put($path, $clean);
+                Cache::forever($cacheKey, $clean);
                 return $clean;
             }
             $why[] = "HTTP {$res->status()} from {$url}";

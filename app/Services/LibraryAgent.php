@@ -34,24 +34,28 @@ class LibraryAgent
             throw new RuntimeException('The AI assistant is not configured on the server.', 503);
         }
 
-        $contents = [];
-        foreach ($messages as $m) {
-            $contents[] = [
-                'role'  => $m['role'] === 'assistant' ? 'model' : 'user',
-                'parts' => [['text' => $m['content']]],
-            ];
-        }
-
         $actions = [];
         $trace = [];
+        $input = $this->transcript($messages);
+        $previous = null;
+        $model = null;
 
         for ($step = 0; $step < self::MAX_STEPS; $step++) {
-            $content = $this->generate($key, $contents);
-            $parts = $content['parts'] ?? [];
-            $calls = array_values(array_filter($parts, fn ($p) => isset($p['functionCall'])));
+            $res = $this->interact($key, $input, $previous, $model);
+            $steps = $res['steps'] ?? [];
+            $calls = array_values(array_filter($steps, fn ($s) => ($s['type'] ?? '') === 'function_call'));
 
             if (! $calls) {
-                $text = trim(implode('', array_map(fn ($p) => $p['text'] ?? '', $parts)));
+                $text = '';
+                foreach ($steps as $s) {
+                    if (($s['type'] ?? '') === 'model_output') {
+                        foreach ($s['content'] ?? [] as $c) {
+                            $text .= $c['text'] ?? '';
+                        }
+                    }
+                }
+                $text = trim($text);
+
                 return [
                     'reply'   => $text !== '' ? $text : 'I could not find an answer. Try rephrasing your question.',
                     'actions' => $actions,
@@ -59,19 +63,23 @@ class LibraryAgent
                 ];
             }
 
-            // Keep the model's turn exactly as returned, then answer each call.
-            $contents[] = ['role' => 'model', 'parts' => $parts];
-
-            $responses = [];
-            foreach ($calls as $part) {
-                $name = $part['functionCall']['name'];
-                $args = $part['functionCall']['args'] ?? [];
+            // Run each requested tool against the real database and send the results back.
+            $results = [];
+            foreach ($calls as $call) {
+                $name = $call['name'];
+                $args = (array) ($call['arguments'] ?? []);
                 $trace[] = ['name' => $name, 'args' => $args];
 
-                $result = $this->runTool($name, (array) $args, $actions);
-                $responses[] = ['functionResponse' => ['name' => $name, 'response' => ['result' => $result]]];
+                $out = $this->runTool($name, $args, $actions);
+                $results[] = [
+                    'type'    => 'function_result',
+                    'call_id' => $call['id'],
+                    'name'    => $name,
+                    'result'  => [['type' => 'text', 'text' => json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]],
+                ];
             }
-            $contents[] = ['role' => 'user', 'parts' => $responses];
+            $input = $results;
+            $previous = $res['id'] ?? null;
         }
 
         return [
@@ -81,56 +89,86 @@ class LibraryAgent
         ];
     }
 
-    // ---------- Gemini ----------
+    // ---------- Gemini (Interactions API) ----------
 
-    private function generate(string $key, array $contents): array
+    /** The first request is plain text, so earlier turns are folded into it. */
+    private function transcript(array $messages): string
     {
-        $model = config('services.gemini.model');
-        $payload = [
-            'systemInstruction' => ['parts' => [['text' => $this->systemPrompt()]]],
-            'contents'          => $contents,
-            'tools'             => [['functionDeclarations' => $this->toolDeclarations()]],
-            'generationConfig'  => ['temperature' => 0.3],
-        ];
+        $last = array_pop($messages);
+        if (! $messages) {
+            return $last['content'];
+        }
 
-        // Free-tier Gemini is often busy (429/5xx). Retry twice with a short pause before giving up.
-        for ($attempt = 0; $attempt < 3; $attempt++) {
-            try {
-                $res = Http::withHeaders(['x-goog-api-key' => $key])
-                    ->connectTimeout(10) // a blocked network fails fast; a slow model gets the full wait below
-                    ->timeout((int) config('services.gemini.timeout'))
-                    ->post("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent", $payload);
-            } catch (\Throwable $e) {
-                Log::error('Gemini request failed: '.$e->getMessage());
-                throw new RuntimeException('Cannot reach Google AI from the server.'.$this->detail($e->getMessage()), 503);
-            }
+        $lines = array_map(
+            fn ($m) => ($m['role'] === 'assistant' ? 'Assistant: ' : 'User: ').$m['content'],
+            $messages
+        );
 
-            if (! ($res->status() === 429 || $res->serverError())) {
-                break;
+        return "Earlier in this conversation:\n".implode("\n", $lines)."\n\nNew message from the user: ".$last['content'];
+    }
+
+    /**
+     * One call to POST /v1beta/interactions. If a model is busy or unavailable, the next model in
+     * GEMINI_MODELS is tried; the model that answers is kept for the rest of the conversation.
+     */
+    private function interact(string $key, string|array $input, ?string $previous, ?string &$model): array
+    {
+        $models = $model ? [$model] : array_values(array_filter(array_map('trim', explode(',', (string) config('services.gemini.model')))));
+        $last = null;
+
+        for ($round = 0; $round < 2; $round++) {
+            foreach ($models as $m) {
+                $payload = [
+                    'model'              => $m,
+                    'input'              => $input,
+                    'system_instruction' => $this->systemPrompt(),
+                    'tools'              => $this->toolDeclarations(),
+                    'generation_config'  => ['thinking_level' => 'low'],
+                    'store'              => true,
+                ];
+                if ($previous) {
+                    $payload['previous_interaction_id'] = $previous;
+                }
+
+                try {
+                    $res = Http::withHeaders(['x-goog-api-key' => $key])
+                        ->withOptions(['force_ip_resolve' => 'v4']) // some Windows PHP setups hang on IPv6
+                        ->connectTimeout(10)
+                        ->timeout((int) config('services.gemini.timeout'))
+                        ->post('https://generativelanguage.googleapis.com/v1beta/interactions', $payload);
+                } catch (\Throwable $e) {
+                    Log::error('Gemini request failed: '.$e->getMessage());
+                    throw new RuntimeException('Cannot reach Google AI from the server.'.$this->detail($e->getMessage()), 503);
+                }
+
+                if ($res->successful()) {
+                    $model = $m;
+                    return $res->json();
+                }
+
+                $last = $res;
+                Log::warning("Gemini {$m}: HTTP {$res->status()} ".$res->body());
+                if (! in_array($res->status(), [404, 429, 500, 502, 503, 504], true)) {
+                    break 2; // a real error (bad key, bad request): another model will not help
+                }
             }
-            Log::warning("Gemini busy ({$res->status()}), attempt ".($attempt + 1));
-            if ($attempt < 2) {
-                sleep(2 * ($attempt + 1));
+            if ($round === 0) {
+                sleep(2);
             }
         }
 
-        if ($res->status() === 429 || $res->serverError()) {
-            $google = $res->json('error.message') ?? $res->body();
-            throw new RuntimeException(
-                'The assistant is busy right now. Try again in a moment.'.$this->detail("[{$res->status()}] {$google}"),
-                503
-            );
-        }
-        if ($res->failed()) {
-            $google = $res->json('error.message') ?? $res->body();
-            Log::error("Gemini error {$res->status()}: {$google}");
+        $status = $last->status();
+        $google = $last->json('error.message') ?? $last->body();
+        $detail = $this->detail("[{$status}] {$google}");
 
-            $keyProblem = in_array($res->status(), [401, 403], true) || str_contains((string) $google, 'API key');
-            $why = $keyProblem ? 'Check the Gemini API key in .env.' : 'The AI request was rejected.';
-            throw new RuntimeException($why.$this->detail("[{$res->status()}] {$google}"), 502);
+        if ($status === 429 || $status >= 500) {
+            throw new RuntimeException('The assistant is busy right now. Try again in a moment.'.$detail, 503);
         }
-
-        return $res->json('candidates.0.content') ?? ['parts' => []];
+        if ($status === 404) {
+            throw new RuntimeException('That AI model is not available. Change GEMINI_MODEL in .env.'.$detail, 502);
+        }
+        $keyProblem = in_array($status, [401, 403], true) || str_contains((string) $google, 'API key');
+        throw new RuntimeException(($keyProblem ? 'Check the Gemini API key in .env.' : 'The AI request was rejected.').$detail, 502);
     }
 
     /** Shows Google's own message only while APP_DEBUG is on (local development). */
@@ -164,28 +202,28 @@ TXT;
 
     private function toolDeclarations(): array
     {
-        return [
+        $tools = [
             [
                 'name' => 'search_books',
                 'description' => 'Search the catalog by words in the title, author, category or description.',
-                'parameters' => ['type' => 'OBJECT', 'properties' => [
-                    'query'    => ['type' => 'STRING', 'description' => 'Keywords, e.g. "sea adventure" or "Austen".'],
-                    'category' => ['type' => 'STRING', 'description' => 'Exact category name (optional).'],
-                    'limit'    => ['type' => 'INTEGER', 'description' => 'Max results, default 5, max 10.'],
+                'parameters' => ['type' => 'object', 'properties' => [
+                    'query'    => ['type' => 'string', 'description' => 'Keywords, e.g. "sea adventure" or "Austen".'],
+                    'category' => ['type' => 'string', 'description' => 'Exact category name (optional).'],
+                    'limit'    => ['type' => 'integer', 'description' => 'Max results, default 5, max 10.'],
                 ]],
             ],
             [
                 'name' => 'get_book_details',
                 'description' => 'Get full details of one book by its id.',
-                'parameters' => ['type' => 'OBJECT', 'properties' => [
-                    'book_id' => ['type' => 'INTEGER'],
+                'parameters' => ['type' => 'object', 'properties' => [
+                    'book_id' => ['type' => 'integer'],
                 ], 'required' => ['book_id']],
             ],
             [
                 'name' => 'compare_books',
                 'description' => 'Get side-by-side details for 2 to 4 books by id.',
-                'parameters' => ['type' => 'OBJECT', 'properties' => [
-                    'book_ids' => ['type' => 'ARRAY', 'items' => ['type' => 'INTEGER']],
+                'parameters' => ['type' => 'object', 'properties' => [
+                    'book_ids' => ['type' => 'array', 'items' => ['type' => 'integer']],
                 ], 'required' => ['book_ids']],
             ],
             [
@@ -198,12 +236,14 @@ TXT;
             ],
             [
                 'name' => 'save_to_library',
-                'description' => 'Propose saving a book to the user\'s library. The user must confirm in the app.',
-                'parameters' => ['type' => 'OBJECT', 'properties' => [
-                    'book_id' => ['type' => 'INTEGER'],
+                'description' => "Propose saving a book to the user's library. The user must confirm in the app.",
+                'parameters' => ['type' => 'object', 'properties' => [
+                    'book_id' => ['type' => 'integer'],
                 ], 'required' => ['book_id']],
             ],
         ];
+
+        return array_map(fn ($t) => ['type' => 'function'] + $t, $tools);
     }
 
     // ---------- Tools (real queries) ----------
