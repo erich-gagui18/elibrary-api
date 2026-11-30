@@ -18,10 +18,20 @@ class BookReader
     /** Gutenberg plain-text locations, tried in order. */
     private function sources(int $id): array
     {
-        return [
+        $urls = [
             "https://www.gutenberg.org/cache/epub/{$id}/pg{$id}.txt",
             "https://www.gutenberg.org/ebooks/{$id}.txt.utf-8",
         ];
+
+        // Mirrors store a book under its digits except the last one, e.g. 1342 -> /1/3/4/1342/.
+        $folder = $id < 10 ? '0' : implode('/', str_split(substr((string) $id, 0, -1)));
+        foreach (config('elibrary.gutenberg_mirrors') as $host) {
+            foreach (["{$id}-0.txt", "{$id}.txt", "{$id}-8.txt"] as $file) {
+                $urls[] = rtrim($host, '/')."/{$folder}/{$id}/{$file}";
+            }
+        }
+
+        return $urls;
     }
 
     /** @return array{title: string, author: string, page: int, total_pages: int, text: string} */
