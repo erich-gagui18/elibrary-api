@@ -97,7 +97,8 @@ class LibraryAgent
         for ($attempt = 0; $attempt < 3; $attempt++) {
             try {
                 $res = Http::withHeaders(['x-goog-api-key' => $key])
-                    ->timeout(40)
+                    ->connectTimeout(10) // a blocked network fails fast; a slow model gets the full wait below
+                    ->timeout((int) config('services.gemini.timeout'))
                     ->post("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent", $payload);
             } catch (\Throwable $e) {
                 Log::error('Gemini request failed: '.$e->getMessage());
