@@ -86,22 +86,39 @@ class LibraryAgent
     private function generate(string $key, array $contents): array
     {
         $model = config('services.gemini.model');
-        try {
-            $res = Http::withHeaders(['x-goog-api-key' => $key])
-            ->timeout(40)
-            ->post("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent", [
-                'systemInstruction' => ['parts' => [['text' => $this->systemPrompt()]]],
-                'contents'          => $contents,
-                'tools'             => [['functionDeclarations' => $this->toolDeclarations()]],
-                'generationConfig'  => ['temperature' => 0.3],
-            ]);
-        } catch (\Throwable $e) {
-            Log::error('Gemini request failed: '.$e->getMessage());
-            throw new RuntimeException('Cannot reach Google AI from the server.'.$this->detail($e->getMessage()), 503);
+        $payload = [
+            'systemInstruction' => ['parts' => [['text' => $this->systemPrompt()]]],
+            'contents'          => $contents,
+            'tools'             => [['functionDeclarations' => $this->toolDeclarations()]],
+            'generationConfig'  => ['temperature' => 0.3],
+        ];
+
+        // Free-tier Gemini is often busy (429/5xx). Retry twice with a short pause before giving up.
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            try {
+                $res = Http::withHeaders(['x-goog-api-key' => $key])
+                    ->timeout(40)
+                    ->post("https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent", $payload);
+            } catch (\Throwable $e) {
+                Log::error('Gemini request failed: '.$e->getMessage());
+                throw new RuntimeException('Cannot reach Google AI from the server.'.$this->detail($e->getMessage()), 503);
+            }
+
+            if (! ($res->status() === 429 || $res->serverError())) {
+                break;
+            }
+            Log::warning("Gemini busy ({$res->status()}), attempt ".($attempt + 1));
+            if ($attempt < 2) {
+                sleep(2 * ($attempt + 1));
+            }
         }
 
         if ($res->status() === 429 || $res->serverError()) {
-            throw new RuntimeException('The assistant is busy right now. Try again in a moment.', 503);
+            $google = $res->json('error.message') ?? $res->body();
+            throw new RuntimeException(
+                'The assistant is busy right now. Try again in a moment.'.$this->detail("[{$res->status()}] {$google}"),
+                503
+            );
         }
         if ($res->failed()) {
             $google = $res->json('error.message') ?? $res->body();
