@@ -1,0 +1,106 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Book;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use RuntimeException;
+
+/**
+ * Serves a book's text one page at a time so the apps can read it in place.
+ * The plain text comes from Project Gutenberg once, is cleaned, and is cached on disk,
+ * so later reads work even if Gutenberg is slow or down.
+ */
+class BookReader
+{
+    /** Gutenberg plain-text locations, tried in order. */
+    private function sources(int $id): array
+    {
+        return [
+            "https://www.gutenberg.org/cache/epub/{$id}/pg{$id}.txt",
+            "https://www.gutenberg.org/ebooks/{$id}.txt.utf-8",
+        ];
+    }
+
+    /** @return array{title: string, author: string, page: int, total_pages: int, text: string} */
+    public function page(Book $book, int $page, int $chars): array
+    {
+        $pages = $this->paginate($this->text($book), $chars);
+        $total = count($pages);
+        $page = max(1, min($page, $total));
+
+        return [
+            'title'       => $book->title,
+            'author'      => $book->author,
+            'page'        => $page,
+            'total_pages' => $total,
+            'text'        => $pages[$page - 1],
+        ];
+    }
+
+    private function text(Book $book): string
+    {
+        if (! $book->gutenberg_id) {
+            throw new RuntimeException('This book has no readable text.', 404);
+        }
+
+        $path = "gutenberg/{$book->gutenberg_id}.txt";
+        $disk = Storage::disk('local');
+        if ($disk->exists($path)) {
+            return $disk->get($path);
+        }
+
+        foreach ($this->sources($book->gutenberg_id) as $url) {
+            try {
+                $res = Http::timeout(30)->withHeaders(['User-Agent' => 'ELibraryApp/1.0 (student project)'])->get($url);
+            } catch (\Throwable) {
+                continue;
+            }
+            if ($res->successful() && strlen($res->body()) > 500) {
+                $clean = $this->clean($res->body());
+                $disk->put($path, $clean);
+                return $clean;
+            }
+        }
+
+        throw new RuntimeException('The book text is unavailable right now. Project Gutenberg may be busy. Try again later.', 503);
+    }
+
+    /** Drops the Gutenberg license header/footer and un-wraps hard-wrapped lines. */
+    private function clean(string $raw): string
+    {
+        $t = str_replace(["\r\n", "\r", "\xEF\xBB\xBF"], ["\n", "\n", ''], $raw);
+
+        if (preg_match('/\*\*\* ?START OF (THE|THIS) PROJECT GUTENBERG[^\n]*\n/i', $t, $m, PREG_OFFSET_CAPTURE)) {
+            $t = substr($t, $m[0][1] + strlen($m[0][0]));
+        }
+        if (preg_match('/\*\*\* ?END OF (THE|THIS) PROJECT GUTENBERG/i', $t, $m, PREG_OFFSET_CAPTURE)) {
+            $t = substr($t, 0, $m[0][1]);
+        }
+
+        $paragraphs = preg_split('/\n{2,}/', trim($t));
+        $paragraphs = array_map(fn ($p) => trim(preg_replace('/\s*\n\s*/', ' ', $p)), $paragraphs);
+
+        return implode("\n\n", array_filter($paragraphs, fn ($p) => $p !== ''));
+    }
+
+    /** @return string[] */
+    private function paginate(string $text, int $chars): array
+    {
+        $pages = [];
+        $current = '';
+        foreach (explode("\n\n", $text) as $p) {
+            if ($current !== '' && mb_strlen($current) + mb_strlen($p) > $chars) {
+                $pages[] = $current;
+                $current = '';
+            }
+            $current .= ($current === '' ? '' : "\n\n").$p;
+        }
+        if ($current !== '') {
+            $pages[] = $current;
+        }
+
+        return $pages ?: [''];
+    }
+}

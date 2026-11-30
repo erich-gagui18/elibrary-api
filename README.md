@@ -85,3 +85,9 @@ The model is Gemini (free tier) with function calling. Tools run real queries on
 `save_to_library` never writes. It returns a proposed action, and the app's Confirm button calls `POST /api/library`.
 
 Setup: create a key at https://aistudio.google.com/apikey, then in `.env` set `GEMINI_API_KEY=...` (optional `GEMINI_MODEL`, default `gemini-2.5-flash`) and run `php artisan config:clear`. Never commit the key.
+
+## Reading in the app
+
+`GET /api/books/{id}/read?page=1&chars=3000` returns `{ title, author, page, total_pages, text }`.
+The API downloads the book's plain text from Project Gutenberg once, removes the license header and footer, joins hard-wrapped lines, caches it in `storage/app/private/gutenberg/` (or `storage/app/gutenberg/`), and serves it page by page.
+Reading is not a download, so it does not use the guest (5) or member (10) download limit. If Gutenberg is down and the book is not cached yet, the API returns 503 with a friendly message.

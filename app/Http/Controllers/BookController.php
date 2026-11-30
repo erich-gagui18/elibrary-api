@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Book;
+use App\Services\BookReader;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use RuntimeException;
 
 class BookController extends Controller
 {
@@ -35,6 +37,22 @@ class BookController extends Controller
     public function show(Book $book): JsonResponse
     {
         return response()->json($book);
+    }
+
+    /**
+     * GET /api/books/{book}/read?page=1&chars=3000
+     * Reading in the app is not a download, so it does not use up the download limit.
+     */
+    public function read(Request $request, Book $book, BookReader $reader): JsonResponse
+    {
+        $page = max(1, (int) $request->query('page', 1));
+        $chars = max(1000, min((int) $request->query('chars', 3000), 8000));
+
+        try {
+            return response()->json($reader->page($book, $page, $chars));
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], $e->getCode() ?: 502);
+        }
     }
 
     /** GET /api/categories */
