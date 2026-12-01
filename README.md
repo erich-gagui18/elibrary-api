@@ -84,10 +84,19 @@ The model is Gemini (free tier) with function calling. Tools run real queries on
 `search_books`, `get_book_details`, `compare_books`, `list_categories`, `my_library`, `save_to_library`.
 `save_to_library` never writes. It returns a proposed action, and the app's Confirm button calls `POST /api/library`.
 
-Setup: create a key at https://aistudio.google.com/apikey, then in `.env` set `GEMINI_API_KEY=...` (optional `GEMINI_MODEL`, default `gemini-2.5-flash`) and run `php artisan config:clear`. Never commit the key.
+Setup: create a key at https://aistudio.google.com/apikey, then in `.env` set `GEMINI_API_KEY=...` (optional `GEMINI_MODEL`, default `gemini-3.8-flash,gemini-3.6-flash`) and run `php artisan config:clear`. Never commit the key.
 
 ## Reading in the app
 
 `GET /api/books/{id}/read?page=1&chars=3000` returns `{ title, author, page, total_pages, text }`.
 The API downloads the book's plain text from Project Gutenberg once, removes the license header and footer, joins hard-wrapped lines, caches it in `storage/app/private/gutenberg/` (or `storage/app/gutenberg/`), and serves it page by page.
 Reading is not a download, so it does not use the guest (5) or member (10) download limit. If Gutenberg is down and the book is not cached yet, the API returns 503 with a friendly message.
+
+## Admin dashboard (analytics)
+
+`GET /api/admin/stats` (Bearer token of an account whose `role` is `admin`; 401 without a token, 403 for members).
+Returns `totals`, `downloads_per_day` (14 days), `top_books`, `by_category`, `assistant` (requests, chained tool calls, failures, tools used), `recent_downloads` and `recent_members`.
+The website shows it at `/#/admin`.
+
+- Make an admin: register normally, then run `php artisan admin:make you@example.com` (`--revoke` undoes it).
+- Assistant usage is recorded in the `agent_logs` table (migration `2026_12_01_000001`). Run `php artisan migrate` on every database that is used, including TiDB.

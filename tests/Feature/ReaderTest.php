@@ -56,7 +56,8 @@ class ReaderTest extends TestCase
 
     public function test_gutenberg_down_returns_friendly_503(): void
     {
-        Http::fake(['www.gutenberg.org/*' => Http::response('maintenance', 503)]);
+        // '*' so the mirror fallback is faked too; otherwise the test would reach a real mirror.
+        Http::fake(['*' => Http::response('maintenance', 503)]);
         $book = $this->book();
 
         $this->getJson("/api/books/{$book->id}/read")->assertStatus(503);

@@ -96,6 +96,7 @@ class AgentTest extends TestCase
 
     public function test_busy_model_returns_friendly_503(): void
     {
+        config(['app.debug' => false]); // debug mode appends Google's details to the message
         Http::fake(['generativelanguage.googleapis.com/v1beta/interactions' => Http::response([], 429)]);
         $token = $this->postJson('/api/guest/start')->json('token');
 

@@ -133,7 +133,7 @@ class LibraryAgent
                 }
 
                 $http = Http::withHeaders(['x-goog-api-key' => $key])
-                    ->connectTimeout(20)
+                    ->connectTimeout(15)
                     ->timeout((int) config('services.gemini.timeout'));
                 if (config('services.gemini.force_ipv4')) {
                     $http = $http->withOptions(['force_ip_resolve' => 'v4']); // for PHP setups that hang on IPv6
@@ -145,10 +145,10 @@ class LibraryAgent
                     // The first request after a quiet period can fail while the server wakes up; try again.
                     $networkError = $e->getMessage();
                     Log::error("Gemini request failed (round {$round}): ".$networkError);
-                    if (++$networkFailures >= 2) {
-                        break 2; // two failed connections in a row: stop, so the user is not kept waiting
+                    if (++$networkFailures >= 3) {
+                        break 2; // three failed connections in a row: stop, so the user is not kept waiting
                     }
-                    sleep(1);
+                    sleep($networkFailures * 2); // wait 2 s, then 4 s: a cold start can need a moment
                     continue;
                 }
                 $networkError = null;

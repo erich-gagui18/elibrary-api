@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AgentLog;
 use App\Models\GuestSession;
+use App\Models\User;
 use App\Services\LibraryAgent;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -36,9 +38,35 @@ class AgentController extends Controller
         }
 
         try {
-            return response()->json((new LibraryAgent($user))->chat($data['messages']));
+            $result = (new LibraryAgent($user))->chat($data['messages']);
+            $this->record($user, $result['tools'] ?? [], false);
+
+            return response()->json($result);
         } catch (RuntimeException $e) {
+            $this->record($user, [], true);
+
             return response()->json(['message' => $e->getMessage()], $e->getCode() ?: 502);
+        }
+    }
+
+    /** Usage log for the admin dashboard. It must never break a chat, so any failure is only reported. */
+    private function record(?User $user, array $tools, bool $failed): void
+    {
+        try {
+            $names = array_values(array_filter(array_map(
+                fn ($t) => is_array($t) ? ($t['name'] ?? null) : null,
+                $tools
+            )));
+
+            AgentLog::create([
+                'user_id'    => $user?->id,
+                'is_guest'   => $user === null,
+                'tool_count' => min(count($names), 255),
+                'tools'      => $names ? substr(implode(',', $names), 0, 255) : null,
+                'failed'     => $failed,
+            ]);
+        } catch (\Throwable $e) {
+            report($e);
         }
     }
 }

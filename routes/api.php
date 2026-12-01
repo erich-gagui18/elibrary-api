@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AgentController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BookController;
@@ -36,4 +37,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/library', [LibraryController::class, 'store']);
     Route::patch('/library/{book}/favorite', [LibraryController::class, 'toggleFavorite']);
     Route::delete('/library/{book}', [LibraryController::class, 'destroy']);
+});
+
+// ---- Administrators only (role = admin) ----
+Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function () {
+    Route::get('/stats', [AdminController::class, 'stats']);
 });
