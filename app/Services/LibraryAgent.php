@@ -115,8 +115,10 @@ class LibraryAgent
     {
         $models = $model ? [$model] : array_values(array_filter(array_map('trim', explode(',', (string) config('services.gemini.model')))));
         $last = null;
+        $networkError = null;
+        $networkFailures = 0;
 
-        for ($round = 0; $round < 2; $round++) {
+        for ($round = 0; $round < 3; $round++) {
             foreach ($models as $m) {
                 $payload = [
                     'model'              => $m,
@@ -130,16 +132,27 @@ class LibraryAgent
                     $payload['previous_interaction_id'] = $previous;
                 }
 
-                try {
-                    $res = Http::withHeaders(['x-goog-api-key' => $key])
-                        ->withOptions(['force_ip_resolve' => 'v4']) // some Windows PHP setups hang on IPv6
-                        ->connectTimeout(10)
-                        ->timeout((int) config('services.gemini.timeout'))
-                        ->post('https://generativelanguage.googleapis.com/v1beta/interactions', $payload);
-                } catch (\Throwable $e) {
-                    Log::error('Gemini request failed: '.$e->getMessage());
-                    throw new RuntimeException('Cannot reach Google AI from the server.'.$this->detail($e->getMessage()), 503);
+                $http = Http::withHeaders(['x-goog-api-key' => $key])
+                    ->connectTimeout(20)
+                    ->timeout((int) config('services.gemini.timeout'));
+                if (config('services.gemini.force_ipv4')) {
+                    $http = $http->withOptions(['force_ip_resolve' => 'v4']); // for PHP setups that hang on IPv6
                 }
+
+                try {
+                    $res = $http->post('https://generativelanguage.googleapis.com/v1beta/interactions', $payload);
+                } catch (\Throwable $e) {
+                    // The first request after a quiet period can fail while the server wakes up; try again.
+                    $networkError = $e->getMessage();
+                    Log::error("Gemini request failed (round {$round}): ".$networkError);
+                    if (++$networkFailures >= 2) {
+                        break 2; // two failed connections in a row: stop, so the user is not kept waiting
+                    }
+                    sleep(1);
+                    continue;
+                }
+                $networkError = null;
+                $networkFailures = 0;
 
                 if ($res->successful()) {
                     $model = $m;
@@ -155,6 +168,10 @@ class LibraryAgent
             if ($round === 0) {
                 sleep(2);
             }
+        }
+
+        if ($last === null) {
+            throw new RuntimeException('Cannot reach Google AI from the server.'.$this->detail((string) $networkError), 503);
         }
 
         $status = $last->status();

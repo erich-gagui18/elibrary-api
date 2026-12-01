@@ -22,6 +22,7 @@ return [
         'key' => env('GEMINI_API_KEY'),
         'model' => env('GEMINI_MODEL', 'gemini-3.8-flash,gemini-3.6-flash'),
         'timeout' => (int) env('GEMINI_TIMEOUT', 90),
+        'force_ipv4' => (bool) env('GEMINI_FORCE_IPV4', false),
     ],
 
     'resend' => [
