@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Book;
 use App\Models\Download;
 use App\Models\GuestSession;
+use App\Services\DownloadSource;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -44,7 +45,16 @@ class DownloadController extends Controller
             $ownerId = $guest->id;
         }
 
-        return DB::transaction(function () use ($request, $book, $user, $guest, $limit, $column, $ownerId) {
+        // Find a file address that works right now BEFORE counting anything, so a download that
+        // cannot be served never uses up the person's limit.
+        $url = app(DownloadSource::class)->resolve($book);
+        if (! $url) {
+            return response()->json([
+                'message' => 'The book file is temporarily unavailable (Project Gutenberg may be down for maintenance). Try again later. This did not use up a download.',
+            ], 503);
+        }
+
+        return DB::transaction(function () use ($request, $book, $user, $guest, $limit, $column, $ownerId, $url) {
             $used = Download::where($column, $ownerId)->lockForUpdate()->count();
 
             if ($used >= $limit) {
@@ -67,7 +77,7 @@ class DownloadController extends Controller
 
             return response()->json([
                 'message'      => 'Download authorized.',
-                'download_url' => $book->file_url,
+                'download_url' => $url,
                 'title'        => $book->title,
                 'limit'        => $limit,
                 'used'         => $used + 1,
