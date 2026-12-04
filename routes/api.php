@@ -12,7 +12,15 @@ use App\Http\Middleware\EnsureEmailConfirmed;
 use Illuminate\Support\Facades\Route;
 
 // ---- Public ----
-Route::get('/health', fn () => response()->json(['status' => 'ok', 'service' => 'elibrary-api']));
+Route::get('/health', fn () => response()->json([
+    'status'  => 'ok',
+    'service' => 'elibrary-api',
+    // Shows whether this deployed copy has email confirmation switched on (no secrets, only yes/no).
+    'email_confirmation' => [
+        'required'         => (bool) config('elibrary.require_email_verification'),
+        'firebase_key_set' => filled(config('services.firebase.api_key')),
+    ],
+]));
 
 Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:10,1');
 Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
