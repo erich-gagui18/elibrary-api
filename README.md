@@ -100,3 +100,9 @@ The website shows it at `/#/admin`.
 
 - Make an admin: register normally, then run `php artisan admin:make you@example.com` (`--revoke` undoes it).
 - Assistant usage is recorded in the `agent_logs` table (migration `2026_12_01_000001`). Run `php artisan migrate` on every database that is used, including TiDB.
+
+## PDF downloads and the full text endpoint
+
+- `GET /api/books/{id}/download` now authorizes a **PDF** download: it checks the limit, makes sure the book's text can be loaded (the same text the reader uses), counts the download and returns `{ format: "pdf", title, author, limit, used, remaining }`. If the text is unavailable it returns 503 and does not count.
+- `GET /api/books/{id}/text` returns `{ title, author, text }`: the whole cleaned book. The website and the Android app build the PDF from it. Chapter-style headings start with `# ` (also in `/read` pages), so the reader and the PDF look the same.
+- The EPUB mirror fallback (`DownloadSource`) was removed, because downloads are PDFs now.

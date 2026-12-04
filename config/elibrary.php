@@ -5,7 +5,7 @@ return [
     'guest_download_limit'  => (int) env('GUEST_DOWNLOAD_LIMIT', 5),
     'member_download_limit' => (int) env('MEMBER_DOWNLOAD_LIMIT', 10),
 
-    // Check that a book's file address answers before authorizing a download (falls back to mirrors).
+    // Check that the book's text can be loaded before authorizing a download (the PDF is built from it).
     'verify_download_url' => (bool) env('VERIFY_DOWNLOAD_URL', true),
 
     // Where the reader looks for a book's plain text, in order. Add or remove hosts in .env

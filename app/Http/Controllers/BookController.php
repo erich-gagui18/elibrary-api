@@ -55,6 +55,19 @@ class BookController extends Controller
         }
     }
 
+    /**
+     * GET /api/books/{book}/text : the whole cleaned book, for building the PDF in the app.
+     * Like reading, it does not count as a download (the download endpoint does the counting).
+     */
+    public function text(Book $book, BookReader $reader): JsonResponse
+    {
+        try {
+            return response()->json($reader->full($book));
+        } catch (RuntimeException $e) {
+            return response()->json(['message' => $e->getMessage()], $e->getCode() ?: 502);
+        }
+    }
+
     /** GET /api/categories */
     public function categories(): JsonResponse
     {

@@ -20,6 +20,7 @@ Route::post('/guest/start', [GuestController::class, 'start'])->middleware('thro
 Route::get('/books', [BookController::class, 'index']);
 Route::get('/books/{book}', [BookController::class, 'show']);
 Route::get('/books/{book}/read', [BookController::class, 'read'])->middleware('throttle:120,1');
+Route::get('/books/{book}/text', [BookController::class, 'text'])->middleware('throttle:30,1');
 Route::get('/categories', [BookController::class, 'categories']);
 
 // Download endpoints accept EITHER a Bearer token (member) OR X-Guest-Token (guest).

@@ -37,7 +37,7 @@ class BookReader
     /** @return array{title: string, author: string, page: int, total_pages: int, text: string} */
     public function page(Book $book, int $page, int $chars): array
     {
-        $pages = $this->paginate($this->text($book), $chars);
+        $pages = $this->paginate($this->markHeadings($this->text($book)), $chars);
         $total = count($pages);
         $page = max(1, min($page, $total));
 
@@ -47,6 +47,21 @@ class BookReader
             'page'        => $page,
             'total_pages' => $total,
             'text'        => $pages[$page - 1],
+        ];
+    }
+
+    /**
+     * The whole book as one text. The apps build the downloadable PDF from this, and the reader
+     * shows the same text (same headings, same paragraphs), so both are the same copy.
+     *
+     * @return array{title: string, author: string, text: string}
+     */
+    public function full(Book $book): array
+    {
+        return [
+            'title'  => $book->title,
+            'author' => $book->author,
+            'text'   => $this->markHeadings($this->text($book)),
         ];
     }
 
@@ -100,6 +115,42 @@ class BookReader
         $paragraphs = array_map(fn ($p) => trim(preg_replace('/\s*\n\s*/', ' ', $p)), $paragraphs);
 
         return implode("\n\n", array_filter($paragraphs, fn ($p) => $p !== ''));
+    }
+
+    /**
+     * Marks chapter-style headings with a leading "# " (the apps draw them bigger and centered).
+     * Done when the text is served, so text that is already cached keeps working unchanged.
+     */
+    private function markHeadings(string $text): string
+    {
+        $out = [];
+        foreach (explode("\n\n", $text) as $p) {
+            $out[] = $this->looksLikeHeading($p) ? '# '.$p : $p;
+        }
+
+        return implode("\n\n", $out);
+    }
+
+    private function looksLikeHeading(string $p): bool
+    {
+        $len = mb_strlen($p);
+        if ($len < 2 || $len > 80) {
+            return false;
+        }
+        // "Chapter I", "STAVE ONE.", "Part Two" ... but not a short ordinary sentence that starts that way.
+        if (preg_match('/^(chapter|stave|book|part|act|scene|canto|section|volume|letter|preface|prologue|epilogue|introduction|appendix|contents)\b/i', $p)
+            && ! preg_match('/[a-z]{3,}[.!?]\s+[A-Z]/', $p)) {
+            return true;
+        }
+        if (preg_match('/^[IVXLCDM]+\.?$/', $p)) { // a bare roman numeral
+            return true;
+        }
+        // ALL CAPS lines such as "A CHRISTMAS CAROL" or "MARLEY'S GHOST."
+        $letters = preg_replace('/[^\p{L}]/u', '', $p);
+
+        return mb_strlen($letters) >= 3
+            && $p === mb_strtoupper($p)
+            && ! preg_match('/[!?,;:]$/', $p);
     }
 
     /** @return string[] */

@@ -5,10 +5,11 @@ namespace App\Http\Controllers;
 use App\Models\Book;
 use App\Models\Download;
 use App\Models\GuestSession;
-use App\Services\DownloadSource;
+use App\Services\BookReader;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 class DownloadController extends Controller
 {
@@ -19,6 +20,7 @@ class DownloadController extends Controller
      *  - registered user: config('elibrary.member_download_limit') per account
      *  - guest:           config('elibrary.guest_download_limit') per guest session
      * Every successful download counts, including repeats of the same book.
+     * The file itself is a PDF that the website or the app builds from GET /books/{id}/text.
      */
     public function download(Request $request, Book $book): JsonResponse
     {
@@ -45,16 +47,20 @@ class DownloadController extends Controller
             $ownerId = $guest->id;
         }
 
-        // Find a file address that works right now BEFORE counting anything, so a download that
-        // cannot be served never uses up the person's limit.
-        $url = app(DownloadSource::class)->resolve($book);
-        if (! $url) {
-            return response()->json([
-                'message' => 'The book file is temporarily unavailable (Project Gutenberg may be down for maintenance). Try again later. This did not use up a download.',
-            ], 503);
+        // A download is now a PDF that the app builds from the book's text. Make sure that text is
+        // available BEFORE counting anything, so a download that cannot be served never uses up
+        // the person's limit. (The text is cached after the first time, so this is fast.)
+        if (config('elibrary.verify_download_url')) {
+            try {
+                app(BookReader::class)->full($book);
+            } catch (RuntimeException $e) {
+                return response()->json([
+                    'message' => $e->getMessage().' This did not use up a download.',
+                ], $e->getCode() ?: 503);
+            }
         }
 
-        return DB::transaction(function () use ($request, $book, $user, $guest, $limit, $column, $ownerId, $url) {
+        return DB::transaction(function () use ($request, $book, $user, $guest, $limit, $column, $ownerId) {
             $used = Download::where($column, $ownerId)->lockForUpdate()->count();
 
             if ($used >= $limit) {
@@ -77,8 +83,9 @@ class DownloadController extends Controller
 
             return response()->json([
                 'message'      => 'Download authorized.',
-                'download_url' => $url,
+                'format'       => 'pdf',
                 'title'        => $book->title,
+                'author'       => $book->author,
                 'limit'        => $limit,
                 'used'         => $used + 1,
                 'remaining'    => $limit - ($used + 1),
