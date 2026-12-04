@@ -21,7 +21,8 @@ return [
     'gemini' => [
         'key' => env('GEMINI_API_KEY'),
         'model' => env('GEMINI_MODEL', 'gemini-3.8-flash,gemini-3.6-flash'),
-        'timeout' => (int) env('GEMINI_TIMEOUT', 90),
+        'timeout' => (int) env('GEMINI_TIMEOUT', 35),   // seconds for one request to Google
+        'budget' => (int) env('GEMINI_BUDGET', 50),     // seconds for one whole question (all steps)
         'force_ipv4' => (bool) env('GEMINI_FORCE_IPV4', false),
     ],
 

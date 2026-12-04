@@ -39,9 +39,12 @@ class LibraryAgent
         $input = $this->transcript($messages);
         $previous = null;
         $model = null;
+        // Everything for one question must finish inside this budget, so the app gets an answer
+        // (or a clear message) before its own network timeout instead of hanging on "Thinking…".
+        $deadline = microtime(true) + (int) config('services.gemini.budget');
 
         for ($step = 0; $step < self::MAX_STEPS; $step++) {
-            $res = $this->interact($key, $input, $previous, $model);
+            $res = $this->interact($key, $input, $previous, $model, $deadline);
             $steps = $res['steps'] ?? [];
             $calls = array_values(array_filter($steps, fn ($s) => ($s['type'] ?? '') === 'function_call'));
 
@@ -111,7 +114,7 @@ class LibraryAgent
      * One call to POST /v1beta/interactions. If a model is busy or unavailable, the next model in
      * GEMINI_MODELS is tried; the model that answers is kept for the rest of the conversation.
      */
-    private function interact(string $key, string|array $input, ?string $previous, ?string &$model): array
+    private function interact(string $key, string|array $input, ?string $previous, ?string &$model, float $deadline): array
     {
         $models = $model ? [$model] : array_values(array_filter(array_map('trim', explode(',', (string) config('services.gemini.model')))));
         $last = null;
@@ -120,6 +123,11 @@ class LibraryAgent
 
         for ($round = 0; $round < 3; $round++) {
             foreach ($models as $m) {
+                $remaining = $deadline - microtime(true);
+                if ($remaining < 4) {
+                    break 2; // out of time
+                }
+
                 $payload = [
                     'model'              => $m,
                     'input'              => $input,
@@ -133,8 +141,8 @@ class LibraryAgent
                 }
 
                 $http = Http::withHeaders(['x-goog-api-key' => $key])
-                    ->connectTimeout(15)
-                    ->timeout((int) config('services.gemini.timeout'));
+                    ->connectTimeout((int) min(20, $remaining))
+                    ->timeout((int) max(3, min((int) config('services.gemini.timeout'), floor($remaining))));
                 if (config('services.gemini.force_ipv4')) {
                     $http = $http->withOptions(['force_ip_resolve' => 'v4']); // for PHP setups that hang on IPv6
                 }
@@ -145,10 +153,10 @@ class LibraryAgent
                     // The first request after a quiet period can fail while the server wakes up; try again.
                     $networkError = $e->getMessage();
                     Log::error("Gemini request failed (round {$round}): ".$networkError);
-                    if (++$networkFailures >= 3) {
-                        break 2; // three failed connections in a row: stop, so the user is not kept waiting
+                    if (++$networkFailures >= 2) {
+                        break 2; // two failed connections in a row: stop, so the user is not kept waiting
                     }
-                    sleep($networkFailures * 2); // wait 2 s, then 4 s: a cold start can need a moment
+                    sleep(1);
                     continue;
                 }
                 $networkError = null;
@@ -165,13 +173,19 @@ class LibraryAgent
                     break 2; // a real error (bad key, bad request): another model will not help
                 }
             }
-            if ($round === 0) {
+            if ($round === 0 && $deadline - microtime(true) > 10) {
                 sleep(2);
             }
         }
 
         if ($last === null) {
-            throw new RuntimeException('Cannot reach Google AI from the server.'.$this->detail((string) $networkError), 503);
+            $slow = $networkError === null || str_contains($networkError, 'timed out') || str_contains($networkError, 'cURL error 28');
+            throw new RuntimeException(
+                $slow
+                    ? 'The assistant took too long to answer. Please try again, or ask a shorter question.'
+                    : 'Cannot reach Google AI from the server.'.$this->detail((string) $networkError),
+                503
+            );
         }
 
         $status = $last->status();
