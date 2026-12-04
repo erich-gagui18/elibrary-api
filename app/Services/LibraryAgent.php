@@ -153,17 +153,21 @@ class LibraryAgent
                 }
                 $model = $models[min($mi, count($models) - 1)];
                 try {
+                    $payload = [
+                        'model'       => $model,
+                        'messages'    => $convo,
+                        'tools'       => $tools,
+                        'tool_choice' => 'auto',
+                        'temperature' => 0.3,
+                        'max_tokens'  => 1500,
+                    ];
+                    if (str_starts_with($model, 'openai/gpt-oss')) {
+                        $payload['reasoning_effort'] = 'low'; // keep the hidden thinking short so answers are fast
+                    }
                     $res = Http::withToken($key)
                         ->connectTimeout((int) min(10, $remaining))
                         ->timeout((int) max(3, min(20, floor($remaining))))
-                        ->post('https://api.groq.com/openai/v1/chat/completions', [
-                            'model'       => $model,
-                            'messages'    => $convo,
-                            'tools'       => $tools,
-                            'tool_choice' => 'auto',
-                            'temperature' => 0.3,
-                            'max_tokens'  => 700,
-                        ]);
+                        ->post('https://api.groq.com/openai/v1/chat/completions', $payload);
                 } catch (\Throwable $e) {
                     Log::error('Groq request failed: '.$e->getMessage());
                     $lastError = $e->getMessage();

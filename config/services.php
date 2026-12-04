@@ -24,7 +24,7 @@ return [
 
     'groq' => [
         'key' => env('GROQ_API_KEY'),
-        'model' => env('GROQ_MODEL', 'llama-3.3-70b-versatile,llama-3.1-8b-instant'),
+        'model' => env('GROQ_MODEL', 'openai/gpt-oss-120b,openai/gpt-oss-20b'),
         'budget' => (int) env('GROQ_BUDGET', 25), // seconds for one whole question
     ],
 
