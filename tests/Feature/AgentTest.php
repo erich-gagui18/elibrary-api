@@ -38,7 +38,49 @@ class AgentTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['services.gemini.key' => 'test-key']);
+        // Tests fake Gemini only: never call the real Groq, even if a key is in .env.
+        config([
+            'services.gemini.key' => 'test-key',
+            'services.groq.key' => null,
+            'services.ai.providers' => 'gemini',
+        ]);
+    }
+
+    public function test_groq_provider_runs_a_tool_and_answers(): void
+    {
+        config(['services.groq.key' => 'groq-test', 'services.ai.providers' => 'groq,gemini']);
+        $this->book();
+
+        Http::fake(['api.groq.com/openai/v1/chat/completions' => Http::sequence()
+            ->push(['choices' => [['message' => ['role' => 'assistant', 'content' => null, 'tool_calls' => [[
+                'id' => 'call_1', 'type' => 'function',
+                'function' => ['name' => 'search_books', 'arguments' => '{"query":"vampire"}'],
+            ]]]]]])
+            ->push(['choices' => [['message' => ['role' => 'assistant', 'content' => 'Try Dracula by Bram Stoker.']]]])]);
+
+        $token = $this->postJson('/api/guest/start')->json('token');
+        $this->withHeader('X-Guest-Token', $token)
+            ->postJson('/api/agent/chat', ['messages' => [['role' => 'user', 'content' => 'a vampire book?']]])
+            ->assertOk()
+            ->assertJsonPath('reply', 'Try Dracula by Bram Stoker.')
+            ->assertJsonPath('tools.0.name', 'search_books');
+
+        Http::assertSent(fn ($r) => str_contains($r->url(), 'api.groq.com') && str_contains(json_encode($r->data()), 'Dracula'));
+    }
+
+    public function test_falls_back_to_gemini_when_groq_fails(): void
+    {
+        config(['services.groq.key' => 'groq-test', 'services.ai.providers' => 'groq,gemini', 'services.groq.budget' => 5]);
+
+        Http::fake([
+            'api.groq.com/*' => Http::response(['error' => ['message' => 'down']], 503),
+            'generativelanguage.googleapis.com/v1beta/interactions' => Http::response($this->textReply('Hello from Gemini.')),
+        ]);
+
+        $token = $this->postJson('/api/guest/start')->json('token');
+        $this->withHeader('X-Guest-Token', $token)
+            ->postJson('/api/agent/chat', ['messages' => [['role' => 'user', 'content' => 'hi']]])
+            ->assertOk()->assertJsonPath('reply', 'Hello from Gemini.');
     }
 
     public function test_guest_chat_runs_a_real_search_tool(): void
@@ -96,7 +138,6 @@ class AgentTest extends TestCase
 
     public function test_busy_model_returns_friendly_503(): void
     {
-        config(['app.debug' => false]); // debug mode appends Google's details to the message
         Http::fake(['generativelanguage.googleapis.com/v1beta/interactions' => Http::response([], 429)]);
         $token = $this->postJson('/api/guest/start')->json('token');
 

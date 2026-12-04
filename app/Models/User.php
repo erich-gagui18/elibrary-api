@@ -47,4 +47,14 @@ class User extends Authenticatable
             'password' => 'hashed',
         ];
     }
+
+    public function downloads()
+    {
+        return $this->hasMany(Download::class);
+    }
+
+    public function libraryItems()
+    {
+        return $this->hasMany(LibraryItem::class);
+    }
 }

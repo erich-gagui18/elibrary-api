@@ -7,6 +7,7 @@ use App\Http\Controllers\BookController;
 use App\Http\Controllers\DownloadController;
 use App\Http\Controllers\GuestController;
 use App\Http\Controllers\LibraryController;
+use App\Http\Middleware\EnsureAdmin;
 use Illuminate\Support\Facades\Route;
 
 // ---- Public ----
@@ -39,7 +40,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/library/{book}', [LibraryController::class, 'destroy']);
 });
 
-// ---- Administrators only (role = admin) ----
-Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function () {
+// ---- Administrators only ----
+Route::middleware(['auth:sanctum', EnsureAdmin::class, 'throttle:120,1'])->prefix('admin')->group(function () {
     Route::get('/stats', [AdminController::class, 'stats']);
+    Route::get('/users', [AdminController::class, 'users']);
+    Route::patch('/users/{user}/role', [AdminController::class, 'setRole']);
+    Route::delete('/users/{user}', [AdminController::class, 'deleteUser']);
+    Route::post('/books', [AdminController::class, 'storeBook']);
+    Route::put('/books/{book}', [AdminController::class, 'updateBook']);
+    Route::delete('/books/{book}', [AdminController::class, 'deleteBook']);
 });
