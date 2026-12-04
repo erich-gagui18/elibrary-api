@@ -88,6 +88,7 @@ class AdminController extends Controller
 
         return response()->json($users->through(fn (User $u) => [
             'id' => $u->id, 'name' => $u->name, 'email' => $u->email, 'role' => $u->role ?? 'member',
+            'verified' => $u->email_verified_at !== null,
             'downloads' => $u->downloads_count, 'saved' => $u->library_items_count,
             'joined' => $u->created_at?->toDateString(),
         ]));

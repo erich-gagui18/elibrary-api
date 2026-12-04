@@ -28,6 +28,13 @@ class DownloadController extends Controller
         $user = $request->user('sanctum');
         $guest = null;
 
+        if ($user && $user->needsEmailConfirmation()) {
+            return response()->json([
+                'message' => 'Confirm your email to download. Check your inbox for the link.',
+                'code'    => 'email_unconfirmed',
+            ], 403);
+        }
+
         if ($user) {
             $limit = config('elibrary.member_download_limit');
             $column = 'user_id';

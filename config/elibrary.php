@@ -5,6 +5,11 @@ return [
     'guest_download_limit'  => (int) env('GUEST_DOWNLOAD_LIMIT', 5),
     'member_download_limit' => (int) env('MEMBER_DOWNLOAD_LIMIT', 10),
 
+    // When true, members must confirm their email (through Firebase) before saving books or
+    // downloading. Keep false until the Firebase project is set up; turn it off again if
+    // anything goes wrong on demo day. Admins are never blocked.
+    'require_email_verification' => (bool) env('REQUIRE_EMAIL_VERIFICATION', false),
+
     // Check that the book's text can be loaded before authorizing a download (the PDF is built from it).
     'verify_download_url' => (bool) env('VERIFY_DOWNLOAD_URL', true),
 

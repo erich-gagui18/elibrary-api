@@ -514,6 +514,9 @@ TXT;
         if (! $this->user) {
             return ['error' => 'Guests cannot save books. Ask the user to log in first.'];
         }
+        if ($this->user->needsEmailConfirmation()) {
+            return ['error' => 'The user must confirm their email before saving books. Tell them to check their inbox.'];
+        }
         $book = Book::find($id);
         if (! $book) {
             return ['error' => "No book with id {$id}."];

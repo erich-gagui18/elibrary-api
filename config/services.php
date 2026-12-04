@@ -36,6 +36,12 @@ return [
         'force_ipv4' => (bool) env('GEMINI_FORCE_IPV4', false),
     ],
 
+    'firebase' => [
+        // The Web API key of the Firebase project (Project settings > General). It is a public
+        // identifier, but keep it in .env anyway so it is easy to change.
+        'api_key' => env('FIREBASE_API_KEY'),
+    ],
+
     'resend' => [
         'key' => env('RESEND_API_KEY'),
     ],

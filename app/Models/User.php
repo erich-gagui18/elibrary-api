@@ -48,6 +48,19 @@ class User extends Authenticatable
         ];
     }
 
+    public function isAdmin(): bool
+    {
+        return ($this->role ?? 'member') === 'admin';
+    }
+
+    /** True when the app requires a confirmed email and this member has not confirmed theirs. */
+    public function needsEmailConfirmation(): bool
+    {
+        return config('elibrary.require_email_verification')
+            && ! $this->isAdmin()
+            && $this->email_verified_at === null;
+    }
+
     public function downloads()
     {
         return $this->hasMany(Download::class);

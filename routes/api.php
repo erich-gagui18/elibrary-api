@@ -8,6 +8,7 @@ use App\Http\Controllers\DownloadController;
 use App\Http\Controllers\GuestController;
 use App\Http\Controllers\LibraryController;
 use App\Http\Middleware\EnsureAdmin;
+use App\Http\Middleware\EnsureEmailConfirmed;
 use Illuminate\Support\Facades\Route;
 
 // ---- Public ----
@@ -34,10 +35,11 @@ Route::post('/agent/chat', [AgentController::class, 'chat'])->middleware('thrott
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/me', [AuthController::class, 'me']);
+    Route::post('/auth/verify-email', [AuthController::class, 'verifyEmail'])->middleware('throttle:10,1');
 
     Route::get('/library', [LibraryController::class, 'index']);
-    Route::post('/library', [LibraryController::class, 'store']);
-    Route::patch('/library/{book}/favorite', [LibraryController::class, 'toggleFavorite']);
+    Route::post('/library', [LibraryController::class, 'store'])->middleware(EnsureEmailConfirmed::class);
+    Route::patch('/library/{book}/favorite', [LibraryController::class, 'toggleFavorite'])->middleware(EnsureEmailConfirmed::class);
     Route::delete('/library/{book}', [LibraryController::class, 'destroy']);
 });
 
