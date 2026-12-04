@@ -18,6 +18,16 @@ return [
         'key' => env('POSTMARK_API_KEY'),
     ],
 
+    'ai' => [
+        'providers' => env('AI_PROVIDERS', 'groq,gemini'), // tried in this order; only those with a key are used
+    ],
+
+    'groq' => [
+        'key' => env('GROQ_API_KEY'),
+        'model' => env('GROQ_MODEL', 'llama-3.3-70b-versatile,llama-3.1-8b-instant'),
+        'budget' => (int) env('GROQ_BUDGET', 25), // seconds for one whole question
+    ],
+
     'gemini' => [
         'key' => env('GEMINI_API_KEY'),
         'model' => env('GEMINI_MODEL', 'gemini-3.8-flash,gemini-3.6-flash'),

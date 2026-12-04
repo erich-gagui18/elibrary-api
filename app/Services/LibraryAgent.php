@@ -10,7 +10,7 @@ use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 /**
- * The E-Library assistant: an LLM (Gemini) that answers by calling tools
+ * The E-Library assistant: an LLM (Groq, with Gemini as backup) that answers by calling tools
  * which run real queries against the library database.
  *
  * The model never writes to the database. save_to_library only returns a
@@ -24,10 +24,38 @@ class LibraryAgent
     public function __construct(private ?User $user) {}
 
     /**
+     * Tries each configured provider (AI_PROVIDERS, default "groq,gemini") that has an API key,
+     * so a slow or busy provider does not leave the user without an answer.
+     *
      * @param  array<int, array{role: string, content: string}>  $messages
      * @return array{reply: string, actions: array, tools: array}
      */
     public function chat(array $messages): array
+    {
+        $order = array_values(array_filter(array_map('trim', explode(',', (string) config('services.ai.providers')))));
+        $last = null;
+
+        foreach ($order as $provider) {
+            try {
+                if ($provider === 'groq' && config('services.groq.key')) {
+                    return $this->chatGroq($messages);
+                }
+                if ($provider === 'gemini' && config('services.gemini.key')) {
+                    return $this->chatGemini($messages);
+                }
+            } catch (RuntimeException $e) {
+                Log::warning("AI provider {$provider} failed: ".$e->getMessage());
+                $last = $e;
+                if (! in_array($e->getCode(), [502, 503], true)) {
+                    throw $e;
+                }
+            }
+        }
+
+        throw $last ?? new RuntimeException('The AI assistant is not configured on the server.', 503);
+    }
+
+    private function chatGemini(array $messages): array
     {
         $key = config('services.gemini.key');
         if (! $key) {
@@ -83,6 +111,113 @@ class LibraryAgent
             }
             $input = $results;
             $previous = $res['id'] ?? null;
+        }
+
+        return [
+            'reply'   => 'That took too many steps. Please ask a simpler question.',
+            'actions' => $actions,
+            'tools'   => $trace,
+        ];
+    }
+
+    // ---------- Groq (OpenAI-compatible chat completions) ----------
+
+    private function chatGroq(array $messages): array
+    {
+        $key = config('services.groq.key');
+        $models = array_values(array_filter(array_map('trim', explode(',', (string) config('services.groq.model')))));
+        $deadline = microtime(true) + (int) config('services.groq.budget');
+
+        $actions = [];
+        $trace = [];
+        $convo = [['role' => 'system', 'content' => $this->systemPrompt()]];
+        foreach ($messages as $m) {
+            $convo[] = ['role' => $m['role'] === 'assistant' ? 'assistant' : 'user', 'content' => $m['content']];
+        }
+        $tools = array_map(function ($t) {
+            $params = $t['parameters'] ?? ['type' => 'object', 'properties' => new \stdClass];
+            return ['type' => 'function', 'function' => ['name' => $t['name'], 'description' => $t['description'], 'parameters' => $params]];
+        }, $this->toolDeclarations());
+
+        $mi = 0;
+        for ($step = 0; $step < self::MAX_STEPS; $step++) {
+            $msg = null;
+            $lastRes = null;
+            $lastError = null;
+
+            // up to 2 attempts per model (small models sometimes produce a malformed tool call)
+            for ($try = 0; $try < count($models) * 2 && $msg === null; $try++) {
+                $remaining = $deadline - microtime(true);
+                if ($remaining < 3) {
+                    break;
+                }
+                $model = $models[min($mi, count($models) - 1)];
+                try {
+                    $res = Http::withToken($key)
+                        ->connectTimeout((int) min(10, $remaining))
+                        ->timeout((int) max(3, min(20, floor($remaining))))
+                        ->post('https://api.groq.com/openai/v1/chat/completions', [
+                            'model'       => $model,
+                            'messages'    => $convo,
+                            'tools'       => $tools,
+                            'tool_choice' => 'auto',
+                            'temperature' => 0.3,
+                            'max_tokens'  => 700,
+                        ]);
+                } catch (\Throwable $e) {
+                    Log::error('Groq request failed: '.$e->getMessage());
+                    $lastError = $e->getMessage();
+                    $mi++;
+                    continue;
+                }
+
+                if ($res->successful()) {
+                    $msg = $res->json('choices.0.message');
+                    break;
+                }
+
+                $lastRes = $res;
+                Log::warning("Groq {$model}: HTTP {$res->status()} ".$res->body());
+                $retry = in_array($res->status(), [400, 404, 429, 500, 502, 503, 504], true);
+                if (! $retry) {
+                    break;
+                }
+                if ($res->status() !== 400) {
+                    $mi++; // busy, rate limited or retired: use the next model
+                }
+            }
+
+            if ($msg === null) {
+                if ($lastRes && in_array($lastRes->status(), [401, 403], true)) {
+                    throw new RuntimeException('Check the Groq API key.'.$this->detail((string) $lastRes->body()), 502);
+                }
+                throw new RuntimeException('The assistant is busy or too slow right now. Try again in a moment.'.$this->detail((string) ($lastRes?->body() ?? $lastError)), 503);
+            }
+
+            $calls = $msg['tool_calls'] ?? [];
+            if (! $calls) {
+                $text = trim((string) ($msg['content'] ?? ''));
+                return [
+                    'reply'   => $text !== '' ? $text : 'I could not find an answer. Try rephrasing your question.',
+                    'actions' => $actions,
+                    'tools'   => $trace,
+                ];
+            }
+
+            $convo[] = ['role' => 'assistant', 'content' => $msg['content'] ?? null, 'tool_calls' => $calls];
+            foreach ($calls as $call) {
+                $name = $call['function']['name'] ?? '';
+                $args = json_decode($call['function']['arguments'] ?? '{}', true);
+                $args = is_array($args) ? $args : [];
+                $trace[] = ['name' => $name, 'args' => $args];
+
+                $out = $this->runTool($name, $args, $actions);
+                $convo[] = [
+                    'role'         => 'tool',
+                    'tool_call_id' => $call['id'],
+                    'content'      => json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                ];
+            }
         }
 
         return [
