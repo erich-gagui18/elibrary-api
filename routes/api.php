@@ -1,9 +1,11 @@
 <?php
 
+use App\Http\Controllers\AccountController;
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\AgentController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BookController;
+use App\Http\Controllers\BookmarkController;
 use App\Http\Controllers\DownloadController;
 use App\Http\Controllers\GuestController;
 use App\Http\Controllers\LibraryController;
@@ -44,6 +46,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/me', [AuthController::class, 'me']);
     Route::post('/auth/verify-email', [AuthController::class, 'verifyEmail'])->middleware('throttle:10,1');
+
+    Route::get('/account/summary', [AccountController::class, 'summary']);
+
+    Route::get('/bookmarks', [BookmarkController::class, 'all']);
+    Route::get('/books/{book}/bookmarks', [BookmarkController::class, 'index']);
+    Route::post('/books/{book}/bookmarks', [BookmarkController::class, 'store'])->middleware('throttle:60,1');
+    Route::delete('/bookmarks/{bookmark}', [BookmarkController::class, 'destroy']);
 
     Route::get('/library', [LibraryController::class, 'index']);
     Route::post('/library', [LibraryController::class, 'store'])->middleware(EnsureEmailConfirmed::class);

@@ -106,3 +106,17 @@ The website shows it at `/#/admin`.
 - `GET /api/books/{id}/download` now authorizes a **PDF** download: it checks the limit, makes sure the book's text can be loaded (the same text the reader uses), counts the download and returns `{ format: "pdf", title, author, limit, used, remaining }`. If the text is unavailable it returns 503 and does not count.
 - `GET /api/books/{id}/text` returns `{ title, author, text }`: the whole cleaned book. The website and the Android app build the PDF from it. Chapter-style headings start with `# ` (also in `/read` pages), so the reader and the PDF look the same.
 - The EPUB mirror fallback (`DownloadSource`) was removed, because downloads are PDFs now.
+
+## Bookmarks and the Account summary
+
+Members only (Bearer token). Run `php artisan migrate` on every database that is used, including TiDB, for the `bookmarks` table.
+
+| Method | Path | What it does |
+|---|---|---|
+| GET | `/api/bookmarks` | All of the member's bookmarks with the book title (Account page) |
+| GET | `/api/books/{id}/bookmarks` | The member's bookmarks in one book, by page |
+| POST | `/api/books/{id}/bookmarks` | `{ page, label? }` adds a bookmark; the same page again updates it (max 100 per book) |
+| DELETE | `/api/bookmarks/{id}` | Removes one (404 if it is not yours) |
+| GET | `/api/account/summary` | Profile, email confirmed, download allowance, saved/favorites/bookmarks/downloads counts and the 8 latest downloads |
+
+A bookmark is a page number, and both apps read pages of 3000 characters, so a bookmark opens the same page on the website and in the Android app.
