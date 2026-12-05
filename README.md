@@ -78,13 +78,38 @@ Limits (guest 5, member 10) live in `config/elibrary.php` and are enforced in
 `POST /api/agent/chat` (members with a Bearer token or guests with `X-Guest-Token`, 20 requests per minute).
 
 Body: `{ "messages": [{ "role": "user", "content": "Recommend a short adventure book" }] }`
-Response: `{ "reply": "...", "actions": [{ "type": "save_to_library", "book_id": 1, "title": "..." }], "tools": [{ "name": "search_books", "args": {} }] }`
+Response: `{ "reply": "...", "actions": [{ "type": "save_to_library", "book_id": 1, "title": "..." }], "tools": [{ "name": "search_books", "args": {} }], "out_of_scope": false, "usage": { "limit": 5, "used": 1, "remaining": 4 } }`
 
 The model is Gemini (free tier) with function calling. Tools run real queries on the books and library tables:
 `search_books`, `get_book_details`, `compare_books`, `list_categories`, `my_library`, `save_to_library`.
 `save_to_library` never writes. It returns a proposed action, and the app's Confirm button calls `POST /api/library`.
 
 Setup: create a key at https://aistudio.google.com/apikey, then in `.env` set `GEMINI_API_KEY=...` (optional `GEMINI_MODEL`, default `gemini-3.8-flash,gemini-3.6-flash`) and run `php artisan config:clear`. Never commit the key.
+
+### Scope: the catalog only
+
+The assistant answers only about books in this catalog (their authors, categories, and the user's own library). Everything else (general knowledge, news, maths, coding, homework, opinions, role-play, questions about its own instructions) gets one fixed refusal and `out_of_scope: true` in the response. Three layers enforce this on the server (`app/Services/AgentScope.php`):
+1. a pre-filter that refuses obvious "ignore your rules" attempts before any AI call,
+2. strict scope rules in the system prompt (both Groq and Gemini): facts only from tool results, otherwise the model replies with the marker `OUT_OF_SCOPE`,
+3. a post-check that swaps any reply containing that marker for the fixed refusal and drops any proposed action.
+A question longer than `AI_MAX_QUESTION_CHARS` (500) is rejected with 422.
+
+### Daily question limits
+
+Enforced by the backend (`app/Services/AgentUsage.php`), counted from the `agent_logs` table:
+
+| Who | Questions per day | Setting |
+|---|---|---|
+| Guest (per guest session) | 5 | `AI_GUEST_DAILY_LIMIT` |
+| Member | 30 | `AI_MEMBER_DAILY_LIMIT` |
+| Admin | 100 | `AI_ADMIN_DAILY_LIMIT` |
+
+- `0` means unlimited. The day runs from midnight to midnight in `AI_LIMIT_TIMEZONE` (default `Asia/Manila`).
+- An answer and an out-of-scope refusal both count. A question that fails because the AI service is down does not.
+- Over the limit: **HTTP 429** with `message`, `code: "daily_limit"`, `tier`, `limit`, `used`, `remaining: 0`, `resets_at`, and a `Retry-After` header. The AI is not called.
+- Every successful chat response also carries `usage: { tier, limit, used, remaining, resets_at }`. `GET /api/agent/usage` (Bearer or `X-Guest-Token`) returns the same object, so the apps can show "X questions left today".
+- Optional `AI_GUEST_IP_DAILY_LIMIT` (default `0` = off) also caps guests per network address so a new guest session cannot reset the count. Turn it on only after confirming `$request->ip()` shows the real visitor address behind Wasmer's proxy.
+- Run `php artisan migrate` (adds `guest_session_id`, `ip`, `out_of_scope` to `agent_logs`), including on TiDB.
 
 ## Reading in the app
 

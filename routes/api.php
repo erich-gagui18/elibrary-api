@@ -40,6 +40,7 @@ Route::get('/downloads/status', [DownloadController::class, 'status']);
 
 // AI assistant: members or guests (the model's tools query the real library data).
 Route::post('/agent/chat', [AgentController::class, 'chat'])->middleware('throttle:20,1');
+Route::get('/agent/usage', [AgentController::class, 'usage'])->middleware('throttle:60,1');
 
 // ---- Authenticated members ----
 Route::middleware('auth:sanctum')->group(function () {

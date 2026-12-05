@@ -32,6 +32,31 @@ class LibraryAgent
      */
     public function chat(array $messages): array
     {
+        return $this->enforceScope($this->runProviders($messages));
+    }
+
+    /**
+     * If the model replied with the out-of-scope marker, show the fixed refusal instead,
+     * and never pass on any proposed action.
+     *
+     * @return array{reply: string, actions: array, tools: array, out_of_scope?: bool}
+     */
+    private function enforceScope(array $result): array
+    {
+        if (AgentScope::isRefusal((string) ($result['reply'] ?? ''))) {
+            return [
+                'reply'        => AgentScope::REFUSAL,
+                'actions'      => [],
+                'tools'        => [],
+                'out_of_scope' => true,
+            ];
+        }
+
+        return $result + ['out_of_scope' => false];
+    }
+
+    private function runProviders(array $messages): array
+    {
         $order = array_values(array_filter(array_map('trim', explode(',', (string) config('services.ai.providers')))));
         $last = null;
 
@@ -353,6 +378,7 @@ class LibraryAgent
         return <<<TXT
 You are the E-Library assistant for a catalog of public-domain books from Project Gutenberg.
 Answer ONLY from tool results. Never invent titles, authors, ids or descriptions.
+{$this->scopeRules()}
 Use search_books to find books, get_book_details for one book, compare_books to compare 2 to 4 books,
 list_categories for genres, my_library for the user's saved books, and save_to_library when the user asks to save a book.
 save_to_library only proposes the save; tell the user to press Confirm. Never claim a book was saved.
@@ -361,6 +387,11 @@ Be brief: short sentences, mention book titles and authors, plain text without m
 Available categories: {$categories}.
 {$this->userLine()}
 TXT;
+    }
+
+    private function scopeRules(): string
+    {
+        return AgentScope::promptRules();
     }
 
     private function userLine(): string
